@@ -341,6 +341,7 @@ public final class ArmyBattle {
 			for (Entity old : level.getEntitiesOfClass(Entity.class, box, e -> !(e instanceof Player))) {
 				old.discard();
 			}
+			setForced(level, arena, true);
 			Fight fight = new Fight(team, level, arena);
 			fights.put(team, fight);
 			fight.loadWave(0, waves(team.other()).get(0));
@@ -452,7 +453,19 @@ public final class ArmyBattle {
 		return finished.contains(team);
 	}
 
+	/** Arena-Chunks bleiben im Kampf immer geladen – sonst „verschwinden“ Mobs, wenn gerade niemand in der Arena ist */
+	private static void setForced(ServerLevel level, ArenaBuilder.Arena arena, boolean forced) {
+		for (int cx = arena.min().getX() >> 4; cx <= arena.max().getX() >> 4; cx++) {
+			for (int cz = arena.min().getZ() >> 4; cz <= arena.max().getZ() >> 4; cz++) {
+				level.setChunkForced(cx, cz, forced);
+			}
+		}
+	}
+
 	private void stopFights(MinecraftServer server) {
+		for (Fight fight : fights.values()) {
+			setForced(fight.level, fight.arena, false);
+		}
 		if (!fights.isEmpty()) {
 			setMobGriefing(server, true);
 		}
@@ -761,6 +774,7 @@ public final class ArmyBattle {
 		boolean done;
 
 		final ArenaBuilder.Arena arena;
+		final Map<UUID, BlockPos> lastPos = new HashMap<>();
 
 		Fight(ArmyTeam team, ServerLevel level, ArenaBuilder.Arena arena) {
 			this.team = team;
@@ -877,10 +891,22 @@ public final class ArmyBattle {
 			}
 			alive.removeIf(id -> {
 				Entity entity = level.getEntity(id);
-				if (entity == null || !entity.isAlive() || entity.isRemoved()) {
+				if (entity == null) {
+					// Nicht gefunden heißt nicht tot – vielleicht ist nur der Chunk gerade nicht geladen
+					BlockPos last = lastPos.get(id);
+					if (last != null && !level.hasChunk(last.getX() >> 4, last.getZ() >> 4)) {
+						return false;
+					}
 					armyMobs.remove(id);
+					lastPos.remove(id);
 					return true;
 				}
+				if (!entity.isAlive() || entity.isRemoved()) {
+					armyMobs.remove(id);
+					lastPos.remove(id);
+					return true;
+				}
+				lastPos.put(id, entity.blockPosition());
 				// Ausgebüxt (Enderman-Teleport, rausgeschubst …)? Zurück in die Arena
 				if (!arena.contains(entity.getX(), entity.getY(), entity.getZ())) {
 					BlockPos point = arena.mobSpawns().get(random.nextInt(arena.mobSpawns().size()));

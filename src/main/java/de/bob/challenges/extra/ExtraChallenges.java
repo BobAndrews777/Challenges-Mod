@@ -144,6 +144,14 @@ public final class ExtraChallenges {
 			}
 		}
 		processChunkQueue(server);
+		// Pause: Leben regeneriert sich
+		if (!ChallengeManager.get().isRunning() && tick % 20 == 0) {
+			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+				if (player.isAlive() && !player.isSpectator() && player.getHealth() < player.getMaxHealth()) {
+					player.heal(1.0f);
+				}
+			}
+		}
 		if (!s().extraTickClock && tickRateChanged) {
 			setTickRate(server, 0);
 		}
