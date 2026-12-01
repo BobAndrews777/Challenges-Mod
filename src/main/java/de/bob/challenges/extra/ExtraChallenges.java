@@ -81,8 +81,14 @@ public final class ExtraChallenges {
 	private final Map<UUID, Long> lastCraft = new HashMap<>();
 
 	// Snake
-	private final Map<String, Trail> trails = new HashMap<>();
-	private final Map<UUID, BlockPos> lastSnakePos = new HashMap<>();
+	/** Spurpunkte (alle ~0,25 Blöcke) nach Block-Zelle sortiert, für die Kreuzungs-Prüfung */
+	private final Map<String, List<SnakePoint>> snakeGrid = new HashMap<>();
+	private final java.util.ArrayDeque<SnakePoint> snakeOrder = new java.util.ArrayDeque<>();
+	/** Start des aktuellen Spur-Stücks pro Spieler */
+	private final Map<UUID, net.minecraft.world.phys.Vec3> snakeStart = new HashMap<>();
+	private final Map<UUID, net.minecraft.world.phys.Vec3> snakeLast = new HashMap<>();
+	private final Map<UUID, Integer> snakeIdle = new HashMap<>();
+	private boolean snakeEntities;
 
 	// Kill-Effekt
 	private final Map<UUID, List<int[]>> gainedEffects = new HashMap<>();
@@ -98,7 +104,7 @@ public final class ExtraChallenges {
 	private record ChunkLock(ResourceKey<Level> level, int chunkX, int chunkZ, UUID mob) {
 	}
 
-	private record Trail(ResourceKey<Level> level, BlockPos pos, BlockState original, long until, UUID owner) {
+	private record SnakePoint(ResourceKey<Level> level, double x, double y, double z, long born, long until, UUID owner, String cell) {
 	}
 
 	public static ExtraChallenges get() {
@@ -115,7 +121,7 @@ public final class ExtraChallenges {
 
 	/** Neue Runde (Timer-Reset): alles zurücksetzen */
 	public void reset(MinecraftServer server) {
-		restoreTrails(server);
+		clearSnake(server);
 		vanished.clear();
 		s().vanishedBlocks.clear();
 		chunkQueue.clear();
@@ -124,7 +130,8 @@ public final class ExtraChallenges {
 		lastChunk.clear();
 		lastBlock.clear();
 		gainedEffects.clear();
-		lastSnakePos.clear();
+		snakeStart.clear();
+		snakeLast.clear();
 		setTickRate(server, 0);
 	}
 
@@ -179,12 +186,13 @@ public final class ExtraChallenges {
 			if (s().extraTickClock && tick % 40 == 0) {
 				TickClock.giveIfMissing(player);
 			}
+			applySpeed(player, s().extraTickClock && tickRateIndex == 1);
 		}
 		if (s().extraWalkDecay) {
 			processWalkColumns(server);
 		}
 		if (tick % 20 == 0) {
-			expireTrails(server, !s().extraSnake);
+			expireSnake(server, !s().extraSnake);
 		}
 	}
 
@@ -209,10 +217,23 @@ public final class ExtraChallenges {
 			ChallengeManager.broadcast(server, Component.literal(player.getName().getString() + " hat ").withStyle(ChatFormatting.GRAY)
 					.append(previous.getName().copy().withStyle(ChatFormatting.RED))
 					.append(Component.literal(" verlassen – alle verschwinden!").withStyle(ChatFormatting.GRAY)));
+			// Chunks in der Nähe der Spieler zuerst – dort sieht man es sofort
+			List<Object[]> list = new ArrayList<>();
 			for (ServerLevel level : server.getAllLevels()) {
+				List<ServerPlayer> here = level.players();
 				for (long chunk : loadedChunks.getOrDefault(level.dimension(), Set.of())) {
-					chunkQueue.add(new Object[] {level.dimension(), chunk});
+					double best = Double.MAX_VALUE;
+					for (ServerPlayer p : here) {
+						double dx = (unpackX(chunk) * 16 + 8) - p.getX();
+						double dz = (unpackZ(chunk) * 16 + 8) - p.getZ();
+						best = Math.min(best, dx * dx + dz * dz);
+					}
+					list.add(new Object[] {level.dimension(), chunk, best});
 				}
+			}
+			list.sort((a, b) -> Double.compare((Double) a[2], (Double) b[2]));
+			for (Object[] entry : list) {
+				chunkQueue.add(new Object[] {entry[0], entry[1]});
 			}
 		}
 	}
@@ -257,7 +278,8 @@ public final class ExtraChallenges {
 			return;
 		}
 		BlockState air = ignored("air").defaultBlockState();
-		for (int n = 0; n < 6 && !chunkQueue.isEmpty(); n++) {
+		long deadline = System.nanoTime() + 20_000_000L;   // bis zu 20 ms pro Tick
+		while (!chunkQueue.isEmpty() && System.nanoTime() < deadline) {
 			Object[] entry = chunkQueue.poll();
 			ServerLevel level = server.getLevel((ResourceKey<Level>) entry[0]);
 			if (level == null) {
@@ -281,7 +303,7 @@ public final class ExtraChallenges {
 					for (int z = 0; z < 16; z++) {
 						for (int x = 0; x < 16; x++) {
 							if (vanished.contains(section.getBlockState(x, y, z).getBlock())) {
-								level.setBlock(new BlockPos(cx * 16 + x, baseY + y, cz * 16 + z), air, 2 | 16);
+								level.setBlock(new BlockPos(cx * 16 + x, baseY + y, cz * 16 + z), air, 2);
 							}
 						}
 					}
@@ -303,7 +325,21 @@ public final class ExtraChallenges {
 			return;
 		}
 		String key = player.level().dimension().identifier() + "|" + below.getX() + "|" + below.getZ();
-		walkColumns.putIfAbsent(key, new long[] {tick + WALK_DELAY, below.getX(), below.getY(), below.getZ()});
+		if (walkColumns.containsKey(key)) {
+			return;
+		}
+		ServerLevel level = player.level();
+		BlockPos feet = player.blockPosition();
+		// Dünne Blöcke, in denen man steht (Schneeschicht, Teppich …), gehören mit dazu
+		int top = level.getBlockState(feet).isAir() ? below.getY() : feet.getY();
+		walkColumns.put(key, new long[] {tick + WALK_DELAY, below.getX(), top, below.getZ()});
+		// Sichtbar machen, wo schon jemand war: dunkelgrau
+		if (top == feet.getY()) {
+			level.setBlock(feet, ignored("air").defaultBlockState(), 2);
+		}
+		if (!level.getBlockState(below).hasBlockEntity()) {
+			level.setBlock(below, ignored("gray_concrete").defaultBlockState(), 2);
+		}
 	}
 
 	private void processWalkColumns(MinecraftServer server) {
@@ -333,7 +369,7 @@ public final class ExtraChallenges {
 			for (int y = (int) data[2]; y >= level.getMinY(); y--) {
 				BlockPos pos = new BlockPos(x, y, z);
 				if (!level.getBlockState(pos).isAir()) {
-					level.setBlock(pos, air, 2 | 16);
+					level.setBlock(pos, air, 2);
 				}
 			}
 		}
@@ -356,6 +392,13 @@ public final class ExtraChallenges {
 			}
 			int minX = lock.chunkX() * 16;
 			int minZ = lock.chunkZ() * 16;
+			// Das Mob darf den Chunk auch nicht verlassen
+			double mx = Math.max(minX + 0.5, Math.min(minX + 15.5, mob.getX()));
+			double mz = Math.max(minZ + 0.5, Math.min(minZ + 15.5, mob.getZ()));
+			if (mx != mob.getX() || mz != mob.getZ()) {
+				mob.teleportTo(mx, mob.getY(), mz);
+				mob.setDeltaMovement(0, mob.getDeltaMovement().y, 0);
+			}
 			double x = Math.max(minX + 0.3, Math.min(minX + 15.7, player.getX()));
 			double z = Math.max(minZ + 0.3, Math.min(minZ + 15.7, player.getZ()));
 			if (x != player.getX() || z != player.getZ()) {
@@ -466,40 +509,147 @@ public final class ExtraChallenges {
 	}
 
 	// ------------------------------------------------------------------
-	// 8. Snake
+	// 8. Snake: dünne farbige Linie entlang der Füße (auch in der Luft)
 	// ------------------------------------------------------------------
 
+	private static final double SNAKE_THICK = 0.25;
+
 	private void tickSnake(MinecraftServer server, ServerPlayer player) {
-		if (!player.onGround()) {
-			return;
-		}
 		ServerLevel level = player.level();
-		BlockPos below = player.blockPosition().below();
-		BlockPos last = lastSnakePos.get(player.getUUID());
-		if (below.equals(last)) {
+		net.minecraft.world.phys.Vec3 feet = player.position();
+		UUID id = player.getUUID();
+		net.minecraft.world.phys.Vec3 last = snakeLast.get(id);
+		if (last == null || last.distanceTo(feet) > 4) {
+			// Neu oder teleportiert: neue Linie beginnen
+			snakeStart.put(id, feet);
+			snakeLast.put(id, feet);
 			return;
 		}
-		lastSnakePos.put(player.getUUID(), below);
-		String key = trailKey(level.dimension(), below);
-		if (trails.containsKey(key)) {
-			// Spur gekreuzt – alle sterben
-			ChallengeManager.broadcast(server, Component.literal(player.getName().getString() + " hat eine Spur gekreuzt!")
-					.withStyle(ChatFormatting.RED, ChatFormatting.BOLD));
-			lastSnakePos.clear();
-			for (ServerPlayer other : server.getPlayerList().getPlayers()) {
-				if (other.isAlive() && !other.isSpectator()) {
-					other.kill(other.level());
+		// Kreuzung? Strecke seit dem letzten Tick gegen alle Spurpunkte prüfen
+		double moved = last.distanceTo(feet);
+		int steps = Math.max(1, (int) Math.ceil(moved / 0.2));
+		for (int i = 1; i <= steps; i++) {
+			net.minecraft.world.phys.Vec3 p = last.lerp(feet, i / (double) steps);
+			if (hitsTrail(level, p, id)) {
+				ChallengeManager.broadcast(server, Component.literal(player.getName().getString() + " hat eine Spur gekreuzt!")
+						.withStyle(ChatFormatting.RED, ChatFormatting.BOLD));
+				snakeStart.clear();
+				snakeLast.clear();
+				for (ServerPlayer other : server.getPlayerList().getPlayers()) {
+					if (other.isAlive() && !other.isSpectator()) {
+						other.kill(other.level());
+					}
+				}
+				return;
+			}
+		}
+		snakeLast.put(id, feet);
+		net.minecraft.world.phys.Vec3 start = snakeStart.getOrDefault(id, feet);
+		double length = start.distanceTo(feet);
+		int idle = moved < 0.01 ? snakeIdle.merge(id, 1, Integer::sum) : 0;
+		if (moved >= 0.01) {
+			snakeIdle.put(id, 0);
+		}
+		// Stück abschließen, wenn es ~1 Block lang ist, die Richtung knickt oder man stehen bleibt
+		if (length >= 0.9 || (length > 0.05 && idle == 4)) {
+			addSegment(server, level, player, start, feet);
+			snakeStart.put(id, feet);
+		}
+	}
+
+	private boolean hitsTrail(ServerLevel level, net.minecraft.world.phys.Vec3 p, UUID self) {
+		int bx = (int) Math.floor(p.x);
+		int by = (int) Math.floor(p.y);
+		int bz = (int) Math.floor(p.z);
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dy = -1; dy <= 1; dy++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					List<SnakePoint> points = snakeGrid.get(cell(level.dimension(), bx + dx, by + dy, bz + dz));
+					if (points == null) {
+						continue;
+					}
+					for (SnakePoint point : points) {
+						if (point.owner().equals(self) && tick - point.born() < 30) {
+							continue;   // die eigene, gerade erst gezogene Spur zählt noch nicht
+						}
+						double ddx = point.x() - p.x;
+						double ddz = point.z() - p.z;
+						double ddy = point.y() - p.y;
+						if (ddx * ddx + ddz * ddz < 0.3 * 0.3 && Math.abs(ddy) < 0.6) {
+							return true;
+						}
+					}
 				}
 			}
+		}
+		return false;
+	}
+
+	private static String cell(ResourceKey<Level> level, int x, int y, int z) {
+		return level.identifier() + "|" + x + "|" + y + "|" + z;
+	}
+
+	private void addSegment(MinecraftServer server, ServerLevel level, ServerPlayer player, net.minecraft.world.phys.Vec3 from,
+			net.minecraft.world.phys.Vec3 to) {
+		long until = tick + s().snakeSeconds * 20L;
+		// Punkte für die Kreuzungs-Prüfung
+		double length = from.distanceTo(to);
+		int count = Math.max(1, (int) Math.ceil(length / 0.25));
+		for (int i = 0; i <= count; i++) {
+			net.minecraft.world.phys.Vec3 p = from.lerp(to, i / (double) count);
+			String c = cell(level.dimension(), (int) Math.floor(p.x), (int) Math.floor(p.y), (int) Math.floor(p.z));
+			SnakePoint point = new SnakePoint(level.dimension(), p.x, p.y, p.z, tick, until, player.getUUID(), c);
+			snakeGrid.computeIfAbsent(c, k -> new ArrayList<>()).add(point);
+			snakeOrder.add(point);
+		}
+		// Sichtbare Linie: ein schmaler, gedrehter Block-Display von "from" nach "to"
+		double dx = to.x - from.x;
+		double dy = to.y - from.y;
+		double dz = to.z - from.z;
+		double len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+		if (len < 0.01) {
 			return;
 		}
-		BlockState state = level.getBlockState(below);
-		if (state.isAir() || !state.getFluidState().isEmpty() || state.hasBlockEntity()) {
-			return;
+		dx /= len;
+		dy /= len;
+		dz /= len;
+		// Drehung, die die x-Achse auf die Bewegungsrichtung dreht
+		double qx = 0;
+		double qy = -dz;
+		double qz = dy;
+		double qw = 1 + dx;
+		if (qw < 1e-6) {
+			qx = 0;
+			qy = 1;
+			qz = 0;
+			qw = 0;
 		}
-		Block concrete = ignored(snakeColor(server, player) + "_concrete");
-		trails.put(key, new Trail(level.dimension(), below.immutable(), state, tick + s().snakeSeconds * 20L, player.getUUID()));
-		level.setBlock(below, concrete.defaultBlockState(), 2 | 16);
+		double norm = Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+		qx /= norm;
+		qy /= norm;
+		qz /= norm;
+		qw /= norm;
+		// Versatz, damit die Linie mittig auf der Fußlinie liegt (gedreht mitgeführt)
+		double[] offset = rotate(qx, qy, qz, qw, 0, -SNAKE_THICK / 2, -SNAKE_THICK / 2);
+		String color = snakeColor(server, player);
+		long second = until / 20;
+		String command = String.format(java.util.Locale.ROOT,
+				"summon minecraft:block_display %.3f %.3f %.3f {Tags:[\"csnake\",\"csnake_%d\"],block_state:{Name:\"minecraft:%s_concrete\"},"
+						+ "transformation:{left_rotation:[%.5ff,%.5ff,%.5ff,%.5ff],right_rotation:[0f,0f,0f,1f],translation:[%.4ff,%.4ff,%.4ff],scale:[%.4ff,%.4ff,%.4ff]}}",
+				from.x, from.y, from.z, second, color, qx, qy, qz, qw, offset[0], offset[1], offset[2], len + 0.05, SNAKE_THICK, SNAKE_THICK);
+		server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withLevel(level).withSuppressedOutput(), command);
+		snakeEntities = true;
+	}
+
+	/** Vektor (x, y, z) mit Quaternion (qx, qy, qz, qw) drehen */
+	private static double[] rotate(double qx, double qy, double qz, double qw, double x, double y, double z) {
+		double tx = 2 * (qy * z - qz * y);
+		double ty = 2 * (qz * x - qx * z);
+		double tz = 2 * (qx * y - qy * x);
+		return new double[] {
+				x + qw * tx + (qy * tz - qz * ty),
+				y + qw * ty + (qz * tx - qx * tz),
+				z + qw * tz + (qx * ty - qy * tx)};
 	}
 
 	private String snakeColor(MinecraftServer server, ServerPlayer player) {
@@ -509,32 +659,38 @@ public final class ExtraChallenges {
 		return SNAKE_COLORS[index % SNAKE_COLORS.length];
 	}
 
-	private static String trailKey(ResourceKey<Level> level, BlockPos pos) {
-		return level.identifier() + "|" + pos.asLong();
-	}
-
-	private void expireTrails(MinecraftServer server, boolean all) {
-		if (trails.isEmpty()) {
+	private void expireSnake(MinecraftServer server, boolean all) {
+		if (all) {
+			clearSnake(server);
 			return;
 		}
-		Iterator<Trail> it = trails.values().iterator();
-		while (it.hasNext()) {
-			Trail trail = it.next();
-			if (all || trail.until() <= tick) {
-				ServerLevel level = server.getLevel(trail.level());
-				if (level != null && level.getBlockState(trail.pos()).getBlock().toString().contains("concrete")) {
-					level.setBlock(trail.pos(), trail.original(), 2 | 16);
+		while (!snakeOrder.isEmpty() && snakeOrder.peek().until() <= tick) {
+			SnakePoint point = snakeOrder.poll();
+			List<SnakePoint> list = snakeGrid.get(point.cell());
+			if (list != null) {
+				list.remove(point);
+				if (list.isEmpty()) {
+					snakeGrid.remove(point.cell());
 				}
-				it.remove();
 			}
+		}
+		if (snakeEntities) {
+			// Die Linien-Stücke dieser Sekunde entfernen (@e erfasst alle Welten)
+			server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
+					"kill @e[type=minecraft:block_display,tag=csnake_" + (tick / 20) + "]");
 		}
 	}
 
-	private void restoreTrails(MinecraftServer server) {
-		if (server != null) {
-			expireTrails(server, true);
+	private void clearSnake(MinecraftServer server) {
+		snakeGrid.clear();
+		snakeOrder.clear();
+		snakeStart.clear();
+		snakeLast.clear();
+		if (server != null && snakeEntities) {
+			server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
+					"kill @e[type=minecraft:block_display,tag=csnake]");
+			snakeEntities = false;
 		}
-		trails.clear();
 	}
 
 	// ------------------------------------------------------------------
@@ -698,6 +854,28 @@ public final class ExtraChallenges {
 					.append(Component.literal(TICK_NAMES[tickRateIndex]).withStyle(ChatFormatting.AQUA)));
 		}
 		return InteractionResult.SUCCESS;
+	}
+
+	private static final Identifier FAST_ID = de.bob.challenges.ChallengesMod.id("tick_fast");
+
+	/** Bei „Ganz schnell“ laufen und arbeiten auch die Spieler 3× so schnell */
+	private static void applySpeed(ServerPlayer player, boolean fast) {
+		applyModifier(player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED), fast);
+		applyModifier(player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.BLOCK_BREAK_SPEED), fast);
+		applyModifier(player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_SPEED), fast);
+	}
+
+	private static void applyModifier(net.minecraft.world.entity.ai.attributes.AttributeInstance attribute, boolean fast) {
+		if (attribute == null) {
+			return;
+		}
+		boolean has = attribute.getModifier(FAST_ID) != null;
+		if (fast && !has) {
+			attribute.addTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(FAST_ID, 2.0,
+					net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+		} else if (!fast && has) {
+			attribute.removeModifier(FAST_ID);
+		}
 	}
 
 	private void setTickRate(MinecraftServer server, int index) {

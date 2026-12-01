@@ -1018,7 +1018,7 @@ public final class ArmyBattle {
 	 * Sichere Höhe zum Hinstellen. Der Chunk wird dafür erst komplett geladen/generiert –
 	 * sonst ist die Höhenkarte noch leer und man landet unter dem Bedrock.
 	 */
-	static int safeY(ServerLevel level, int x, int z) {
+	public static int safeY(ServerLevel level, int x, int z) {
 		level.getChunk(x >> 4, z >> 4);
 		int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
 		if (y > level.getMinY() + 1) {

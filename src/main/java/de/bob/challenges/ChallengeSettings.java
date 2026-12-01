@@ -54,6 +54,9 @@ public final class ChallengeSettings {
 	public boolean battleAdvancement = false;
 	public int battleMinutes = 60;
 	public int battleJokers = 2;
+	/** 1 = jeder eigene Aufgaben, 2 = „Wer schafft mehr“ (alle dieselbe Aufgabe, so viele wie möglich) */
+	public int battleMode = 1;
+	public int battle2Minutes = 20;
 	public boolean forceWaterMlg = false;
 	public boolean forceRandomMlg = false;
 
@@ -186,6 +189,8 @@ public final class ChallengeSettings {
 		snakeSeconds = Math.max(5, Math.min(600, snakeSeconds));
 		battleMinutes = Math.max(5, Math.min(600, battleMinutes));
 		battleJokers = Math.max(0, Math.min(10, battleJokers));
+		battleMode = battleMode == 2 ? 2 : 1;
+		battle2Minutes = Math.max(5, Math.min(120, battle2Minutes));
 		if (armyBackpacks == null) armyBackpacks = new HashMap<>();
 		armyFarmMinutes = Math.max(1, Math.min(600, armyFarmMinutes));
 		armyConfigMinutes = Math.max(1, Math.min(60, armyConfigMinutes));

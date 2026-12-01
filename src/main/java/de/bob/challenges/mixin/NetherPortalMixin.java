@@ -12,7 +12,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.NetherPortalBlock;
 
-import de.bob.challenges.army.ArmyTeam;
+import de.bob.challenges.ParallelWorlds;
 
 /** Mob Army Battle: Netherportale in einer Team-Welt führen in den Team-Nether (und zurück). */
 @Mixin(NetherPortalBlock.class)
@@ -22,9 +22,8 @@ public class NetherPortalMixin {
 			require = 0)
 	private ServerLevel challenges$teamNether(MinecraftServer server, ResourceKey<Level> key, Operation<ServerLevel> original,
 			@Local(argsOnly = true) ServerLevel from) {
-		ArmyTeam team = ArmyTeam.ofLevel(from.dimension());
-		if (team != null) {
-			ResourceKey<Level> target = from.dimension().equals(team.nether) ? team.world : team.nether;
+		ResourceKey<Level> target = ParallelWorlds.portalTarget(from.dimension());
+		if (target != null) {
 			ServerLevel level = original.call(server, target);
 			if (level != null) {
 				return level;

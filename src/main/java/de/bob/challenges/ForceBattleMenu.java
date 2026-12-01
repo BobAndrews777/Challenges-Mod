@@ -41,6 +41,26 @@ public final class ForceBattleMenu {
 		toggle(4, "golden_sword", "Force Battle", List.of("Startet mit dem Timer.", "Jeder bekommt eigene Aufgaben – abwechselnd",
 				"aus den aktivierten Arten. Geschafft = 1 Punkt."), () -> s.forceBattle, v -> s.forceBattle = v);
 
+		boolean mode2 = s.battleMode == 2;
+		gui.setSlot(13, new GuiElementBuilder(item(mode2 ? "hopper" : "book"))
+				.setName(Component.literal("Variante: " + (mode2 ? "Wer schafft mehr?" : "Normal")).withStyle(ChatFormatting.GOLD))
+				.setLore(List.of(
+						Component.literal("Normal:").withStyle(mode2 ? ChatFormatting.GRAY : ChatFormatting.GREEN),
+						gray("  Jeder bekommt eigene, zufällige Aufgaben."),
+						gray("  Wer die meisten schafft, gewinnt."),
+						Component.literal("Wer schafft mehr?").withStyle(mode2 ? ChatFormatting.GREEN : ChatFormatting.GRAY),
+						gray("  Alle bekommen dieselbe Aufgabe (Item oder Mob)."),
+						gray("  Wer am meisten sammelt/tötet, gewinnt."),
+						Component.empty(),
+						gray("Jeder spielt in seiner eigenen Welt (gleicher Seed)."),
+						Component.literal("Klick: umschalten").withStyle(ChatFormatting.YELLOW)))
+				.hideDefaultTooltip()
+				.setCallback((index, type, action, g) -> {
+					s.battleMode = mode2 ? 1 : 2;
+					changed();
+				})
+				.build());
+
 		toggle(19, "item_frame", "Force Item", List.of("Besorge ein bestimmtes Item."), () -> s.battleItem, v -> s.battleItem = v);
 		toggle(20, "zombie_head", "Force Mob", List.of("Töte einen bestimmten Mob."), () -> s.battleMob, v -> s.battleMob = v);
 		toggle(21, "grass_block", "Force Block", List.of("Stell dich auf einen bestimmten Block."), () -> s.battleBlock, v -> s.battleBlock = v);
@@ -48,8 +68,12 @@ public final class ForceBattleMenu {
 		toggle(23, "knowledge_book", "Force Fortschritt", List.of("Erreiche einen bestimmten Fortschritt", "(Achievement)."),
 				() -> s.battleAdvancement, v -> s.battleAdvancement = v);
 
-		number(30, "clock", "Spielzeit", "Wie lange das Battle dauert.", () -> s.battleMinutes, v -> s.battleMinutes = v, 10, 5, " Minuten");
-		number(32, "barrier", "Joker pro Spieler", "Überspringen eine Aufgabe (zählt als Punkt).", () -> s.battleJokers, v -> s.battleJokers = v, 1, 1, "");
+		if (mode2) {
+			number(30, "clock", "Spielzeit (Wer schafft mehr?)", "Wie lange gesammelt wird.", () -> s.battle2Minutes, v -> s.battle2Minutes = v, 5, 1, " Minuten");
+		} else {
+			number(30, "clock", "Spielzeit", "Wie lange das Battle dauert.", () -> s.battleMinutes, v -> s.battleMinutes = v, 10, 5, " Minuten");
+		}
+		if (!mode2) number(32, "barrier", "Joker pro Spieler", "Überspringen eine Aufgabe (zählt als Punkt).", () -> s.battleJokers, v -> s.battleJokers = v, 1, 1, "");
 
 		gui.setSlot(45, new GuiElementBuilder(item("arrow"))
 				.setName(Component.literal("Zurück").withStyle(ChatFormatting.GRAY))

@@ -58,6 +58,10 @@ public final class ForceBattle {
 	private final Map<UUID, Integer> points = new HashMap<>();
 	private final Map<UUID, Integer> rotation = new HashMap<>();
 	private final Map<UUID, String> names = new HashMap<>();
+	private final Map<UUID, Integer> slots = new HashMap<>();
+	private final Map<UUID, Integer> kills = new HashMap<>();
+	/** Variante 2: die gemeinsame Aufgabe */
+	private Task shared;
 	private boolean started;
 	private long ticksLeft;
 	private long tick;
@@ -89,6 +93,9 @@ public final class ForceBattle {
 
 	public void reset(MinecraftServer server) {
 		started = false;
+		shared = null;
+		slots.clear();
+		kills.clear();
 		tasks.clear();
 		points.clear();
 		rotation.clear();
@@ -115,11 +122,29 @@ public final class ForceBattle {
 		tick++;
 		if (!started) {
 			started = true;
-			ticksLeft = s().battleMinutes * 60L * 20L;
-			ChallengeManager.broadcast(server, Component.literal("Force Battle! " + s().battleMinutes
-					+ " Minuten – wer die meisten Aufgaben schafft, gewinnt.").withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD));
+			boolean mode2 = s().battleMode == 2;
+			ticksLeft = (mode2 ? s().battle2Minutes : s().battleMinutes) * 60L * 20L;
+			sendToOwnWorlds(server);
+			if (mode2) {
+				shared = createSharedTask();
+				ChallengeManager.broadcast(server, Component.literal("Force Battle – Wer schafft mehr? " + s().battle2Minutes + " Minuten: ")
+						.withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD)
+						.append(Component.literal(shared.kind() == Kind.ITEM ? "Sammelt so viele " : "Tötet so viele ").withStyle(ChatFormatting.WHITE))
+						.append(shared.name().copy().withStyle(ChatFormatting.AQUA))
+						.append(Component.literal(" wie möglich!").withStyle(ChatFormatting.WHITE)));
+			} else {
+				ChallengeManager.broadcast(server, Component.literal("Force Battle! " + s().battleMinutes
+						+ " Minuten – wer die meisten Aufgaben schafft, gewinnt.").withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD));
+			}
 		}
 		ticksLeft--;
+		if (tick % 10 == 0) {
+			keepInOwnWorlds(server);
+		}
+		if (shared != null) {
+			tickShared(server);
+			return;
+		}
 		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 			if (player.isSpectator()) {
 				continue;
@@ -152,6 +177,9 @@ public final class ForceBattle {
 			Task task = createTask(player, kind);
 			if (task != null) {
 				tasks.put(player.getUUID(), task);
+				if (kind == Kind.ADVANCEMENT) {
+					player.sendSystemMessage(Component.literal("Fortschritt: ").withStyle(ChatFormatting.LIGHT_PURPLE).append(task.name()));
+				}
 				player.connection.send(new ClientboundSetActionBarTextPacket(Component.literal("Neue Aufgabe – " + kind.title + ": ").withStyle(ChatFormatting.LIGHT_PURPLE)
 						.append(task.name().copy().withStyle(ChatFormatting.AQUA))));
 				return;
@@ -206,7 +234,9 @@ public final class ForceBattle {
 				}
 				if (list.isEmpty()) return null;
 				AdvancementHolder holder = list.get(random.nextInt(list.size()));
-				return new Task(kind, holder, holder.value().display().get().title());
+				var display = holder.value().display().get();
+				return new Task(kind, holder, display.title().copy().append(Component.literal(" – ").withStyle(ChatFormatting.GRAY))
+						.append(display.description().copy().withStyle(ChatFormatting.GRAY)));
 			}
 		}
 		return null;
@@ -230,6 +260,13 @@ public final class ForceBattle {
 		if (!started || !enabled()) {
 			return;
 		}
+		if (shared != null) {
+			if (shared.kind() == Kind.MOB && shared.target() == type) {
+				int n = kills.merge(killer.getUUID(), 1, Integer::sum);
+				killer.connection.send(new ClientboundSetActionBarTextPacket(Component.literal("+1  (" + n + ")").withStyle(ChatFormatting.GREEN)));
+			}
+			return;
+		}
 		Task task = tasks.get(killer.getUUID());
 		if (task != null && task.kind() == Kind.MOB && task.target() == type) {
 			score(killer, false);
@@ -249,11 +286,137 @@ public final class ForceBattle {
 	}
 
 	// ------------------------------------------------------------------
+	// Eigene Welten
+	// ------------------------------------------------------------------
+
+	/** Jeder Spieler kommt in seine eigene Parallelwelt (gleicher Seed) – niemand kann dem anderen etwas wegnehmen. */
+	private void sendToOwnWorlds(MinecraftServer server) {
+		int next = 0;
+		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+			if (player.isSpectator() || next >= ParallelWorlds.COUNT) {
+				continue;
+			}
+			int slot = next++;
+			slots.put(player.getUUID(), slot);
+			var level = server.getLevel(ParallelWorlds.WORLDS.get(slot));
+			if (level == null) {
+				continue;
+			}
+			var spawn = server.overworld().getRespawnData().pos();
+			player.getInventory().clearContent();
+			player.setHealth(player.getMaxHealth());
+			player.getFoodData().setFoodLevel(20);
+			player.teleportTo(level, spawn.getX() + 0.5, de.bob.challenges.army.ArmyBattle.safeY(level, spawn.getX(), spawn.getZ()),
+					spawn.getZ() + 0.5, java.util.Set.of(), player.getYRot(), player.getXRot(), true);
+		}
+	}
+
+	/** Wer in der normalen Welt/im normalen Nether oder in einer fremden Parallelwelt landet, kommt in seine eigene (gleiche Stelle). */
+	private void keepInOwnWorlds(MinecraftServer server) {
+		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+			Integer slot = slots.get(player.getUUID());
+			if (slot == null || !player.isAlive()) {
+				continue;
+			}
+			var key = player.level().dimension();
+			var target = key.equals(net.minecraft.world.level.Level.OVERWORLD) ? ParallelWorlds.WORLDS.get(slot)
+					: key.equals(net.minecraft.world.level.Level.NETHER) ? ParallelWorlds.NETHERS.get(slot) : null;
+			int other = ParallelWorlds.slotOf(key);
+			if (other >= 0 && other != slot) {
+				target = ParallelWorlds.NETHERS.contains(key) ? ParallelWorlds.NETHERS.get(slot) : ParallelWorlds.WORLDS.get(slot);
+			}
+			if (target == null) {
+				continue;
+			}
+			var level = server.getLevel(target);
+			if (level != null) {
+				player.teleportTo(level, player.getX(), player.getY(), player.getZ(), java.util.Set.of(), player.getYRot(), player.getXRot(), true);
+			}
+		}
+	}
+
+	// ------------------------------------------------------------------
+	// Variante 2: Wer schafft mehr?
+	// ------------------------------------------------------------------
+
+	/** In 20 Minuten gut machbar, nur Oberwelt, nichts Seltenes */
+	private static final String[] EASY_ITEMS = {"oak_log", "birch_log", "spruce_log", "cobblestone", "dirt", "sand", "gravel", "flint",
+			"coal", "raw_iron", "raw_copper", "wheat_seeds", "sugar_cane", "oak_sapling", "string", "feather", "leather", "porkchop",
+			"beef", "mutton", "chicken", "egg", "white_wool", "clay_ball", "andesite", "diorite", "granite", "poppy", "dandelion",
+			"bone", "rotten_flesh", "kelp", "cactus", "pumpkin", "apple"};
+	private static final String[] EASY_MOBS = {"cow", "pig", "sheep", "chicken", "zombie", "skeleton", "spider", "rabbit", "squid",
+			"cod", "salmon", "creeper"};
+
+	private Task createSharedTask() {
+		boolean items = s().battleItem || !s().battleMob;
+		boolean mobs = s().battleMob || !s().battleItem;
+		boolean pickItem = items && (!mobs || random.nextBoolean());
+		if (pickItem) {
+			List<Item> list = new ArrayList<>();
+			for (String id : EASY_ITEMS) {
+				var key = net.minecraft.resources.Identifier.withDefaultNamespace(id);
+				if (BuiltInRegistries.ITEM.containsKey(key)) {
+					list.add(BuiltInRegistries.ITEM.getValue(key));
+				}
+			}
+			Item item = list.get(random.nextInt(list.size()));
+			return new Task(Kind.ITEM, item, new ItemStack(item).getHoverName());
+		}
+		List<EntityType<?>> list = new ArrayList<>();
+		for (String id : EASY_MOBS) {
+			var key = net.minecraft.resources.Identifier.withDefaultNamespace(id);
+			if (BuiltInRegistries.ENTITY_TYPE.containsKey(key)) {
+				list.add(BuiltInRegistries.ENTITY_TYPE.getValue(key));
+			}
+		}
+		EntityType<?> type = list.get(random.nextInt(list.size()));
+		return new Task(Kind.MOB, type, type.getDescription());
+	}
+
+	private int sharedScore(ServerPlayer player) {
+		if (shared.kind() == Kind.ITEM) {
+			return player.getInventory().countItem((Item) shared.target());
+		}
+		return kills.getOrDefault(player.getUUID(), 0);
+	}
+
+	private void tickShared(MinecraftServer server) {
+		if (tick % 20 == 0) {
+			int seconds = (int) Math.max(0, ticksLeft / 20);
+			CustomBossEvents events = server.getCustomBossEvents();
+			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+				names.put(player.getUUID(), player.getName().getString());
+				var id = ChallengesMod.id("battle_" + player.getUUID().toString().substring(0, 8));
+				MutableComponent text = Component.literal(shared.kind() == Kind.ITEM ? "Sammle: " : "Töte: ").withStyle(ChatFormatting.LIGHT_PURPLE)
+						.append(shared.name().copy().withStyle(ChatFormatting.AQUA))
+						.append(Component.literal("  ·  Du: " + sharedScore(player) + "  ·  " + String.format("%d:%02d", seconds / 60, seconds % 60))
+								.withStyle(ChatFormatting.WHITE));
+				CustomBossEvent bar = events.get(id);
+				if (bar == null) {
+					bar = events.create(server.overworld().getRandom(), id, text);
+				}
+				bar.setName(text);
+				bar.setColor(BossEvent.BossBarColor.PURPLE);
+				bar.setMax(Math.max(1, s().battle2Minutes * 60));
+				bar.setValue(seconds);
+				bar.setVisible(true);
+				if (!bar.getPlayers().contains(player)) {
+					bar.removeAllPlayers();
+					bar.addPlayer(player);
+				}
+			}
+		}
+		if (ticksLeft <= 0) {
+			finish(server);
+		}
+	}
+
+	// ------------------------------------------------------------------
 	// Joker
 	// ------------------------------------------------------------------
 
 	private void giveJokers(ServerPlayer player) {
-		int count = s().battleJokers;
+		int count = s().battleMode == 2 ? 0 : s().battleJokers;
 		if (count <= 0) {
 			return;
 		}
@@ -290,6 +453,14 @@ public final class ForceBattle {
 	// ------------------------------------------------------------------
 
 	private void finish(MinecraftServer server) {
+		if (shared != null) {
+			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+				if (!player.isSpectator()) {
+					points.put(player.getUUID(), sharedScore(player));
+					names.put(player.getUUID(), player.getName().getString());
+				}
+			}
+		}
 		List<Map.Entry<UUID, Integer>> ranking = new ArrayList<>(points.entrySet());
 		ranking.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
 		ChallengeManager.broadcast(server, Component.literal("Force Battle – Ergebnis:").withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD));
@@ -319,6 +490,7 @@ public final class ForceBattle {
 		}
 		hideAll(server);
 		started = false;
+		shared = null;
 		tasks.clear();
 		ChallengeManager.get().win(server, "Force Battle gewonnen: " + winner);
 	}
