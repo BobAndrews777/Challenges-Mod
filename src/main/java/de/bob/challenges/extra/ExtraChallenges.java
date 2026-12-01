@@ -54,9 +54,11 @@ import de.bob.challenges.mobs.MobChallenge;
  */
 public final class ExtraChallenges {
 	private static final ExtraChallenges INSTANCE = new ExtraChallenges();
-	private static final int WALK_DELAY = 60;
+	/** Laufspur: Boden verschwindet nach 5–7 Sekunden */
+	private static final int WALK_DELAY_MIN = 100;
+	private static final int WALK_DELAY_MAX = 140;
 	private static final String[] SNAKE_COLORS = {"red", "blue", "lime", "yellow", "purple", "orange", "cyan", "magenta"};
-	private static final int[] TICK_RATES = {20, 60, 5};
+	private static final int[] TICK_RATES = {20, 100, 5};
 	private static final String[] TICK_NAMES = {"Normal", "Ganz schnell", "Ganz langsam"};
 
 	private final Random random = new Random();
@@ -70,7 +72,13 @@ public final class ExtraChallenges {
 	private final Deque<Object[]> chunkQueue = new ArrayDeque<>();
 
 	// Laufspur
-	private final Map<String, long[]> walkColumns = new LinkedHashMap<>();
+	/** Bereits markierte Säulen (Welt|x|z) */
+	private final Set<String> walkKeys = new HashSet<>();
+	/** Wartende Säulen, nach Ablaufzeit sortiert */
+	private final java.util.PriorityQueue<WalkColumn> walkQueue = new java.util.PriorityQueue<>(
+			(a, b) -> Long.compare(a.due(), b.due()));
+	private long walkCounter;
+	private boolean walkEntities;
 
 	// Chunk-Mob
 	private final Map<UUID, ChunkLock> locks = new HashMap<>();
@@ -101,6 +109,9 @@ public final class ExtraChallenges {
 	private int tickRateIndex;
 	private boolean tickRateChanged;
 
+	private record WalkColumn(long due, String key, ResourceKey<Level> level, int x, int top, int z, long mark) {
+	}
+
 	private record ChunkLock(ResourceKey<Level> level, int chunkX, int chunkZ, UUID mob) {
 	}
 
@@ -125,7 +136,7 @@ public final class ExtraChallenges {
 		vanished.clear();
 		s().vanishedBlocks.clear();
 		chunkQueue.clear();
-		walkColumns.clear();
+		clearWalk(server);
 		locks.clear();
 		lastChunk.clear();
 		lastBlock.clear();
@@ -190,6 +201,8 @@ public final class ExtraChallenges {
 		}
 		if (s().extraWalkDecay) {
 			processWalkColumns(server);
+		} else if (!walkKeys.isEmpty() || walkEntities) {
+			clearWalk(server);
 		}
 		if (tick % 20 == 0) {
 			expireSnake(server, !s().extraSnake);
@@ -324,54 +337,62 @@ public final class ExtraChallenges {
 		if (player.level().getBlockState(below).isAir()) {
 			return;
 		}
-		String key = player.level().dimension().identifier() + "|" + below.getX() + "|" + below.getZ();
-		if (walkColumns.containsKey(key)) {
+		ServerLevel level = player.level();
+		String key = level.dimension().identifier() + "|" + below.getX() + "|" + below.getZ();
+		if (walkKeys.contains(key)) {
 			return;
 		}
-		ServerLevel level = player.level();
 		BlockPos feet = player.blockPosition();
 		// Dünne Blöcke, in denen man steht (Schneeschicht, Teppich …), gehören mit dazu
 		int top = level.getBlockState(feet).isAir() ? below.getY() : feet.getY();
-		walkColumns.put(key, new long[] {tick + WALK_DELAY, below.getX(), top, below.getZ()});
-		// Sichtbar machen, wo schon jemand war: dunkelgrau
-		if (top == feet.getY()) {
-			level.setBlock(feet, ignored("air").defaultBlockState(), 2);
-		}
-		if (!level.getBlockState(below).hasBlockEntity()) {
-			level.setBlock(below, ignored("gray_concrete").defaultBlockState(), 2);
+		long due = tick + WALK_DELAY_MIN + random.nextInt(WALK_DELAY_MAX - WALK_DELAY_MIN + 1);
+		long mark = ++walkCounter;
+		walkKeys.add(key);
+		walkQueue.add(new WalkColumn(due, key, level.dimension(), below.getX(), top, below.getZ(), mark));
+		// Sichtbar machen, wo schon jemand war: Block rötlich überziehen (kein Block wird ersetzt).
+		// Der Display steht im Luftblock darüber und wird nach unten verschoben, damit er dessen Licht bekommt
+		// und nicht schwarz aussieht.
+		MinecraftServer server = level.getServer();
+		if (server != null) {
+			String command = String.format(java.util.Locale.ROOT,
+					"summon minecraft:block_display %d %d %d {Tags:[\"cwalk\",\"cwalk_%d\"],block_state:%s,"
+							+ "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],"
+							+ "translation:[-0.002f,-1.002f,-0.002f],scale:[1.004f,1.004f,1.004f]}}",
+					below.getX(), below.getY() + 1, below.getZ(), mark, blockStateNbt("red_stained_glass"));
+			server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withLevel(level).withSuppressedOutput(), command);
+			walkEntities = true;
 		}
 	}
 
 	private void processWalkColumns(MinecraftServer server) {
 		int done = 0;
 		BlockState air = ignored("air").defaultBlockState();
-		Iterator<Map.Entry<String, long[]>> it = walkColumns.entrySet().iterator();
-		while (it.hasNext() && done < 30) {
-			Map.Entry<String, long[]> entry = it.next();
-			long[] data = entry.getValue();
-			if (data[0] > tick) {
-				break;   // nach Zeit sortiert (Einfüge-Reihenfolge)
-			}
-			it.remove();
+		while (!walkQueue.isEmpty() && walkQueue.peek().due() <= tick && done < 30) {
+			WalkColumn column = walkQueue.poll();
+			walkKeys.remove(column.key());
 			done++;
-			String dim = entry.getKey().substring(0, entry.getKey().indexOf('|'));
-			ServerLevel level = null;
-			for (ServerLevel candidate : server.getAllLevels()) {
-				if (candidate.dimension().identifier().toString().equals(dim)) {
-					level = candidate;
-				}
-			}
+			server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
+					"kill @e[type=minecraft:block_display,tag=cwalk_" + column.mark() + "]");
+			ServerLevel level = server.getLevel(column.level());
 			if (level == null) {
 				continue;
 			}
-			int x = (int) data[1];
-			int z = (int) data[3];
-			for (int y = (int) data[2]; y >= level.getMinY(); y--) {
-				BlockPos pos = new BlockPos(x, y, z);
+			for (int y = column.top(); y >= level.getMinY(); y--) {
+				BlockPos pos = new BlockPos(column.x(), y, column.z());
 				if (!level.getBlockState(pos).isAir()) {
 					level.setBlock(pos, air, 2);
 				}
 			}
+		}
+	}
+
+	private void clearWalk(MinecraftServer server) {
+		walkKeys.clear();
+		walkQueue.clear();
+		if (server != null && walkEntities) {
+			server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
+					"kill @e[type=minecraft:block_display,tag=cwalk]");
+			walkEntities = false;
 		}
 	}
 
@@ -634,11 +655,20 @@ public final class ExtraChallenges {
 		String color = snakeColor(server, player);
 		long second = until / 20;
 		String command = String.format(java.util.Locale.ROOT,
-				"summon minecraft:block_display %.3f %.3f %.3f {Tags:[\"csnake\",\"csnake_%d\"],block_state:{Name:\"minecraft:%s_concrete\"},"
+				"summon minecraft:block_display %.3f %.3f %.3f {Tags:[\"csnake\",\"csnake_%d\"],block_state:%s,"
 						+ "transformation:{left_rotation:[%.5ff,%.5ff,%.5ff,%.5ff],right_rotation:[0f,0f,0f,1f],translation:[%.4ff,%.4ff,%.4ff],scale:[%.4ff,%.4ff,%.4ff]}}",
-				from.x, from.y, from.z, second, color, qx, qy, qz, qw, offset[0], offset[1], offset[2], len + 0.05, SNAKE_THICK, SNAKE_THICK);
+				from.x, from.y, from.z, second, blockStateNbt(color + "_concrete"), qx, qy, qz, qw, offset[0], offset[1], offset[2], len + 0.05, SNAKE_THICK, SNAKE_THICK);
 		server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withLevel(level).withSuppressedOutput(), command);
 		snakeEntities = true;
+	}
+
+	/**
+	 * Block-Zustand für Display-NBT. Neuere Versionen lesen {@code id}, ältere {@code Name}. Mit nur einem der
+	 * beiden Schlüssel blieb der Display-Block Luft (unsichtbar, nur die Hitbox war da). Unbekannte Schlüssel
+	 * werden ignoriert, also stehen hier beide.
+	 */
+	private static String blockStateNbt(String block) {
+		return "{Name:\"minecraft:" + block + "\",id:\"minecraft:" + block + "\"}";
 	}
 
 	/** Vektor (x, y, z) mit Quaternion (qx, qy, qz, qw) drehen */

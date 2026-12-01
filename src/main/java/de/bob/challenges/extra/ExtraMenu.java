@@ -49,7 +49,7 @@ public final class ExtraMenu {
 
 		toggle(10, "grass_block", "Block verlassen = weg", List.of("Verlässt jemand einen Block, verschwindet", "dieser Blocktyp überall."),
 				() -> s.extraBlockVanish, v -> s.extraBlockVanish = v);
-		toggle(11, "bedrock", "Laufspur-Löcher", List.of("Wo ihr lauft, verschwindet kurz danach", "die ganze Säule bis zum Bedrock."),
+		toggle(11, "bedrock", "Laufspur-Löcher", List.of("Wo ihr lauft, färbt sich der Boden rötlich", "und 5–7 Sekunden später verschwindet", "die ganze Säule bis zum Bedrock."),
 				() -> s.extraWalkDecay, v -> s.extraWalkDecay = v);
 		toggle(12, "spawner", "Chunk-Mob", List.of("Neuer Chunk = Zufalls-Mob.", "Man ist im Chunk eingesperrt,", "bis das Mob weg ist."),
 				() -> s.extraChunkMob, v -> s.extraChunkMob = v);
