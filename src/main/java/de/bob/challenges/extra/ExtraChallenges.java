@@ -663,12 +663,11 @@ public final class ExtraChallenges {
 	}
 
 	/**
-	 * Block-Zustand für Display-NBT. Neuere Versionen lesen {@code id}, ältere {@code Name}. Mit nur einem der
-	 * beiden Schlüssel blieb der Display-Block Luft (unsichtbar, nur die Hitbox war da). Unbekannte Schlüssel
-	 * werden ignoriert, also stehen hier beide.
+	 * Block-Zustand für Display-NBT. Seit 26.x heißt das Feld {@code id} (vorher {@code Name}); mit {@code Name}
+	 * blieb der Display-Block Luft (unsichtbar, nur die Hitbox war da).
 	 */
 	private static String blockStateNbt(String block) {
-		return "{Name:\"minecraft:" + block + "\",id:\"minecraft:" + block + "\"}";
+		return "{id:\"minecraft:" + block + "\"}";
 	}
 
 	/** Vektor (x, y, z) mit Quaternion (qx, qy, qz, qw) drehen */
