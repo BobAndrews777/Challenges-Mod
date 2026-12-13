@@ -48,8 +48,31 @@ public final class ArmyMenu {
 			gui.setSlot(i, filler.build());
 		}
 
+		boolean mode2 = s.armyMode == 2;
+		PredictionBattle pred = PredictionBattle.get();
+		boolean anyActive = army.active() || pred.active();
+		gui.setSlot(16, new GuiElementBuilder(item(mode2 ? "spyglass" : "diamond_sword"))
+				.setName(Component.literal("Modus: " + (mode2 ? "Vorhersage" : "Wellen")).withStyle(ChatFormatting.GOLD))
+				.setLore(List.of(
+						Component.literal("Wellen:").withStyle(mode2 ? ChatFormatting.GRAY : ChatFormatting.GREEN),
+						gray("  2 Teams farmen, bauen 3 Wellen füreinander."),
+						Component.literal("Vorhersage:").withStyle(mode2 ? ChatFormatting.GREEN : ChatFormatting.GRAY),
+						gray("  Ausrüsten (Randomizer, Effizienz-V-Werkzeuge),"),
+						gray("  dann pro Runde ein Mob: Tippe, wie viele du"),
+						gray("  schaffst. Geschafft = + Tipp, sonst − Tipp."),
+						Component.empty(),
+						Component.literal("Klick: umschalten").withStyle(ChatFormatting.YELLOW)))
+				.hideDefaultTooltip()
+				.setCallback((index, type, action, g) -> {
+					if (!anyActive) {
+						s.armyMode = mode2 ? 1 : 2;
+						changed();
+					}
+				})
+				.build());
+
 		// Status
-		String status = !army.active() ? "Aus" : switch (army.phase()) {
+		String status = mode2 ? pred.status() : !army.active() ? "Aus" : switch (army.phase()) {
 			case ArmyBattle.FARM -> "Farmen – noch " + ArmyBattle.time(s.armyTicksLeft);
 			case ArmyBattle.CONFIG -> "Wellen bauen – noch " + ArmyBattle.time(s.armyTicksLeft);
 			case ArmyBattle.FIGHT -> "Kampf läuft";
@@ -58,15 +81,23 @@ public final class ArmyMenu {
 		gui.setSlot(4, new GuiElementBuilder(item("zombie_spawn_egg"))
 				.setName(Component.literal("Mob Army Battle").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD))
 				.setLore(List.of(
-						Component.literal(status).withStyle(army.active() ? ChatFormatting.GREEN : ChatFormatting.RED),
+						Component.literal(status).withStyle(anyActive ? ChatFormatting.GREEN : ChatFormatting.RED),
 						Component.empty(),
-						gray("1. Farmen: jedes Team in seiner eigenen Welt"),
-						gray("2. Wellen bauen: 3 Wellen für das andere Team"),
-						gray("3. Kampf: wer zuerst alle Wellen schafft, gewinnt")))
+						gray(mode2 ? "1. Ausrüsten: jeder in seiner eigenen Welt" : "1. Farmen: jedes Team in seiner eigenen Welt"),
+						gray(mode2 ? "2. Runde: Mob ansagen, jeder tippt (/tipp)" : "2. Wellen bauen: 3 Wellen für das andere Team"),
+						gray(mode2 ? "3. Wer am Ende die meisten Punkte hat, gewinnt" : "3. Kampf: wer zuerst alle Wellen schafft, gewinnt")))
 				.hideDefaultTooltip()
 				.build());
 
 		// Einstellungen
+		if (mode2) {
+			number(10, "clock", "Zeit zum Ausrüsten", List.of("So lange sammelt ihr Ausrüstung", "(mit Randomizer)."),
+					() -> s.predEquipMinutes, v -> s.predEquipMinutes = v, 5, 1, " Minuten");
+			number(11, "iron_sword", "Zeit pro Runde", List.of("So lange kämpft ihr gegen", "den angesagten Mob."),
+					() -> s.predRoundMinutes, v -> s.predRoundMinutes = v, 1, 1, " Minuten");
+			number(12, "target", "Anzahl Runden", List.of("So viele verschiedene Mobs", "kommen nacheinander."),
+					() -> s.predRounds, v -> s.predRounds = v, 1, 1, "");
+		} else {
 		number(10, "clock", "Farmzeit", List.of("So lange sammelt ihr Mobs."),
 				() -> s.armyFarmMinutes, v -> s.armyFarmMinutes = v, 10, 1, " Minuten");
 		number(11, "writable_book", "Zeit zum Wellen-Bauen", List.of("So lange habt ihr für die 3 Wellen."),
@@ -85,6 +116,7 @@ public final class ArmyMenu {
 					changed();
 				})
 				.build());
+		}
 		String arena = s.armyArena == null ? "" : s.armyArena.trim();
 		String arenaName = switch (arena) {
 			case "" -> "eingebaute Halle";
@@ -118,6 +150,7 @@ public final class ArmyMenu {
 				})
 				.build());
 
+		if (!mode2) {
 		// Teams
 		gui.setSlot(18, new GuiElementBuilder(item("white_banner"))
 				.setName(Component.literal("Teams").withStyle(ChatFormatting.GOLD))
@@ -154,35 +187,42 @@ public final class ArmyMenu {
 					.build());
 		}
 
+		}
+
 		// Steuerung
 		gui.setSlot(45, new GuiElementBuilder(item("arrow"))
 				.setName(Component.literal("Zurück").withStyle(ChatFormatting.GRAY))
 				.setCallback((index, type, action, g) -> SettingsGui.open(player))
 				.build());
 		gui.setSlot(47, new GuiElementBuilder(item("lime_concrete"))
-				.setName(Component.literal(army.active() ? "Neu starten" : "Starten").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD))
-				.setLore(List.of(gray("Inventare werden geleert, alle kommen"), gray("in die Welt ihres Teams.")))
+				.setName(Component.literal(anyActive ? "Neu starten" : "Starten").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD))
+				.setLore(List.of(gray("Inventare werden geleert, alle kommen"), gray(mode2 ? "in ihre eigene Welt." : "in die Welt ihres Teams.")))
 				.setCallback((index, type, action, g) -> {
 					gui.close();
-					String error = army.start(server());
+					String error = mode2 ? pred.start(server()) : army.start(server());
 					if (error != null) {
 						player.sendSystemMessage(Component.literal(error).withStyle(ChatFormatting.RED));
 					}
 				})
 				.build());
-		if (army.active()) {
+		if (anyActive) {
 			gui.setSlot(49, new GuiElementBuilder(item("spectral_arrow"))
 					.setName(Component.literal("Nächste Phase").withStyle(ChatFormatting.YELLOW))
 					.setLore(List.of(gray("Springt sofort weiter (Farmen → Wellen → Kampf).")))
 					.setCallback((index, type, action, g) -> {
 						gui.close();
-						army.skip(server());
+						if (pred.active()) {
+							pred.skip(server());
+						} else {
+							army.skip(server());
+						}
 					})
 					.build());
 			gui.setSlot(51, new GuiElementBuilder(item("red_concrete"))
 					.setName(Component.literal("Beenden").withStyle(ChatFormatting.RED, ChatFormatting.BOLD))
 					.setCallback((index, type, action, g) -> {
 						army.stop(server());
+						pred.stop(server());
 						ChallengeManager.broadcast(server(), Component.literal("Mob Army Battle beendet.").withStyle(ChatFormatting.YELLOW));
 						render();
 					})

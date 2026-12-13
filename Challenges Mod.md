@@ -37,10 +37,10 @@ GitHub-Repo: `BobAndrews777/Challenges-Mod`.
 | Force | Force Block / Mob / Item mit Zeitlimit |
 | Welt | `/challenge reset` (neue Welt, stoppt den Server) |
 | Mob-Challenge | Zufälliger Mob pro Spieler mit Glücksrad; 22 Mobs mit Leben, Hitbox, Fähigkeiten (R/G), Reiten, Kostüm-Mob für die anderen |
-| Mob Army Battle | 2 Teams in Parallelwelten, je 3 Wellen füreinander (`/wellen`), zwei Arenen, eigene Arena per Konstruktionsblock (Weinender Obsidian = Spawn, Leitstein = Start) |
+| Mob Army Battle | 2 Teams in Parallelwelten, je 3 Wellen füreinander (`/wellen`), zwei Arenen, eigene Arena per Konstruktionsblock (Lapislazuli = Mob-Spawn, Diamantblock = Start). Zweiter Modus „Vorhersage“ (`army/PredictionBattle.java`): Ausrüsten mit Randomizer + Effizienz-V-Kit, dann Runden mit je einem Mob, jeder tippt per Amboss-Feld oder `/tipp <zahl>`, geschafft = +Tipp, sonst −Tipp |
 | Split-Challenge | 2–4 Spieler (Rot/Gelb/Blau/Grün), Übersicht oben rechts, Splits im Zufallsfenster, Joker; 24 Splits |
 
-Befehle (OP nötig): `/challenge`, `/timer`, `/split`, `/joker`, `/mobs`, `/army`, `/wellen` (für alle).
+Befehle (OP nötig): `/challenge`, `/timer`, `/split`, `/joker`, `/mobs`, `/army`, `/wellen` und `/tipp` (für alle).
 Die genaue Liste steht im Code bzw. in der README. Wenn Befehle dazukommen oder sich ändern, die README mit anpassen.
 
 ## Code-Aufbau

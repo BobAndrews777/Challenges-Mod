@@ -267,7 +267,7 @@ public final class ChallengeManager {
 			return;
 		}
 		if (entity instanceof ServerPlayer player) {
-			if (de.bob.challenges.army.ArmyBattle.get().active()) {
+			if (de.bob.challenges.army.ArmyBattle.get().active() || de.bob.challenges.army.PredictionBattle.get().active()) {
 				return;   // Mob Army Battle: Tod = Respawn
 			}
 			if (settings.splitMode || settings.mobMode) {

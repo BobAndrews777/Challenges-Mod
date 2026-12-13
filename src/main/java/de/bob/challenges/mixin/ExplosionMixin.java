@@ -19,7 +19,7 @@ public class ExplosionMixin {
 
 	@Inject(method = "interactWithBlocks", at = @At("HEAD"), cancellable = true, require = 0)
 	private void challenges$protectArena(CallbackInfo ci) {
-		if (ArmyBattle.get().protectsBlocks(this.level)) {
+		if (ArmyBattle.get().protectsBlocks(this.level) || de.bob.challenges.army.PredictionBattle.get().protectsBlocks(this.level)) {
 			ci.cancel();
 		}
 	}

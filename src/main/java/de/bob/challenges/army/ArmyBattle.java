@@ -219,6 +219,9 @@ public final class ArmyBattle {
 
 	/** Startet eine neue Runde: Teams auffüllen, Pools leeren, alle in ihre Team-Welt. */
 	public String start(MinecraftServer server) {
+		if (PredictionBattle.get().active()) {
+			return "Erst die laufende Vorhersage-Runde beenden.";
+		}
 		for (ArmyTeam team : ArmyTeam.values()) {
 			if (server.getLevel(team.world) == null) {
 				return "Die Team-Welten fehlen – ist die Mod auf dem Server richtig installiert?";

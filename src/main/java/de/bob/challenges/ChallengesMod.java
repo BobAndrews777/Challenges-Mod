@@ -60,6 +60,7 @@ public final class ChallengesMod implements ModInitializer {
 		});
 		ServerTickEvents.END_SERVER_TICK.register(manager::tick);
 		ServerTickEvents.END_SERVER_TICK.register(server -> de.bob.challenges.army.ArmyBattle.get().tick(server));
+		ServerTickEvents.END_SERVER_TICK.register(server -> de.bob.challenges.army.PredictionBattle.get().tick(server));
 
 		// Weitere Challenges
 		var extra = de.bob.challenges.extra.ExtraChallenges.get();
@@ -77,6 +78,7 @@ public final class ChallengesMod implements ModInitializer {
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> manager.allowPlayerDamage(entity));
 		ServerLivingEntityEvents.AFTER_DEATH.register(manager::onEntityDeath);
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> de.bob.challenges.army.ArmyBattle.get().onEntityDeath(entity, source));
+		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> de.bob.challenges.army.PredictionBattle.get().onEntityDeath(entity, source));
 
 		PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) ->
 				!(player instanceof ServerPlayer serverPlayer) || manager.allowBlockBreak(serverPlayer));
@@ -86,6 +88,7 @@ public final class ChallengesMod implements ModInitializer {
 		ServerPlayerEvents.JOIN.register(manager::onPlayerReady);
 		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> manager.onPlayerReady(newPlayer));
 		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> de.bob.challenges.army.ArmyBattle.get().onRespawn(newPlayer));
+		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> de.bob.challenges.army.PredictionBattle.get().onRespawn(newPlayer));
 
 		LootTableEvents.MODIFY_DROPS.register((holder, context, drops) -> {
 			manager.modifyDrops(holder, drops, context.getLevel());
@@ -157,6 +160,7 @@ public final class ChallengesMod implements ModInitializer {
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> mobs.allowDamage(entity, source, amount));
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> de.bob.challenges.army.ArmyBattle.get().allowDamage(entity));
 		PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) -> de.bob.challenges.army.ArmyBattle.get().allowBreak(level, player, pos));
+		PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) -> de.bob.challenges.army.PredictionBattle.get().allowBreak(level, player, pos));
 		ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> mobs.allowDeath(entity));
 		ServerPlayerEvents.JOIN.register(player -> {
 			if (player.level().getServer() != null) {

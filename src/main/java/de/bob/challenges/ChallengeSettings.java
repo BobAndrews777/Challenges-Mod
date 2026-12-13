@@ -113,6 +113,11 @@ public final class ChallengeSettings {
 	public String armyArena = "";
 	/** Wellen-Mobs leuchten (durch Wände sichtbar) */
 	public boolean armyGlow = false;
+	/** 1 = Wellen (Teams), 2 = Vorhersage (jeder für sich) */
+	public int armyMode = 1;
+	public int predEquipMinutes = 30;
+	public int predRoundMinutes = 10;
+	public int predRounds = 3;
 	/** Team → 27 Rucksack-Plätze (als JSON) */
 	public Map<String, List<String>> armyBackpacks = new HashMap<>();
 
@@ -192,6 +197,10 @@ public final class ChallengeSettings {
 		battleMode = battleMode == 2 ? 2 : 1;
 		battle2Minutes = Math.max(5, Math.min(120, battle2Minutes));
 		if (armyBackpacks == null) armyBackpacks = new HashMap<>();
+		armyMode = armyMode == 2 ? 2 : 1;
+		predEquipMinutes = Math.max(1, Math.min(600, predEquipMinutes));
+		predRoundMinutes = Math.max(1, Math.min(60, predRoundMinutes));
+		predRounds = Math.max(1, Math.min(20, predRounds));
 		armyFarmMinutes = Math.max(1, Math.min(600, armyFarmMinutes));
 		armyConfigMinutes = Math.max(1, Math.min(60, armyConfigMinutes));
 		armyEggChance = Math.max(0, Math.min(100, armyEggChance));

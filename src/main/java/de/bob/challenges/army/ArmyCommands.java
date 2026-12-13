@@ -100,6 +100,19 @@ public final class ArmyCommands {
 			}));
 		}
 
+		dispatcher.register(Commands.literal("tipp")
+				.executes(ctx -> {
+					PredictionBattle.get().openTipGui(ctx.getSource().getPlayerOrException());
+					return 1;
+				})
+				.then(Commands.argument("zahl", IntegerArgumentType.integer(0, 999)).executes(ctx -> {
+					String error = PredictionBattle.get().setTip(ctx.getSource().getPlayerOrException(), IntegerArgumentType.getInteger(ctx, "zahl"));
+					if (error != null) {
+						ctx.getSource().sendFailure(Component.literal(error));
+						return 0;
+					}
+					return 1;
+				})));
 		dispatcher.register(Commands.literal("zuschauen").executes(ctx -> {
 			ServerPlayer player = ctx.getSource().getPlayerOrException();
 			String error = ArmyBattle.get().spectate(player);
